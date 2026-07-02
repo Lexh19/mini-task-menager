@@ -129,4 +129,5 @@ Parts assisted by AI (described transparently):
 | GET | `/api/tasks/:id/audit-logs` | Status change history, chronologically ordered |
 | GET | `/api/actors` | List predefined actors for dropdown |
 #   m i n i - t a s k - m e n a g e r  
+ #   m i n i - t a s k - m e n a g e r  
  
