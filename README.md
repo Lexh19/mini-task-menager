@@ -1,133 +1,255 @@
 # Mini Task Manager
 
-A simple application for managing internal team tasks, with automatic audit logging for every status change. Built as a take-home test for a Full Stack Developer position.
+A simple application for managing internal team tasks, with automatic audit logging whenever a task status changes. This project was developed as a take-home assignment for a Full Stack Developer position.
 
-**Tech stack:** React + TypeScript (frontend), Node.js + Express + TypeScript (backend), JSON file as storage.
+**Tech Stack:** React + TypeScript (Frontend), Node.js + Express + TypeScript (Backend), JSON file storage.
 
 ---
 
-## 1. How to Run
+# 1. Getting Started
 
-### Prerequisites
-- Node.js version 18 or newer
-- npm
+## Prerequisites
 
-### Backend
+* Node.js 18 or later
+* npm
+
+## Backend
+
 ```bash
 cd backend
 npm install
 npm run dev
 ```
-Backend runs at `http://localhost:4000`. The `db.json` file will be automatically created on first server start (no external database setup needed).
 
-### Frontend
+The backend runs at `http://localhost:4000`.
+
+The `db.json` file will be automatically created when the server starts for the first time. No external database setup is required.
+
+## Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Frontend runs at `http://localhost:5173` (Vite default) and automatically connects to the backend on port 4000.
 
-> Start the backend first before the frontend, so initial requests (`GET /tasks`, `GET /actors`) don't fail.
+The frontend runs at `http://localhost:5173` (default Vite port) and automatically connects to the backend running on port 4000.
+
+> Start the backend before running the frontend to avoid initial request failures (`GET /tasks` and `GET /actors`).
+
+## Production Build
+
+```bash
+# Backend
+cd backend && npm run build && npm start
+
+# Frontend
+cd frontend && npm run build
+```
+
+Both frontend and backend production builds have been verified successfully without TypeScript errors.
 
 ---
 
-## 2. Architecture Overview
+# 2. Architecture Overview
 
 ```
-[React (Vite + TS)]  --HTTP/JSON-->  [Express API]  -->  [Service Layer]  -->  [db.json]
+[React (Vite + TS)] --HTTP/JSON--> [Express API] --> [Service Layer] --> [db.json]
 ```
 
-- **Frontend**: Simple React components without external state-management libraries. State is handled with `useState` + refetch from API after every mutation (create/update/delete), to keep the frontend always displaying data consistent with the backend (single source of truth is on the server, not the client).
-- **Backend**: Separated into 3 layers:
-  - **Routes** (`routes/tasks.ts`) — Only handles HTTP request/response & error-to-status-code mapping.
-  - **Service** (`taskService.ts`) — All business logic (status transition validation, idempotency, audit log writing) is centralized here.
-  - **Storage** (`storage.ts`) — The only module that touches `db.json`, so if we later switch to a real database, only this file needs to change.
-- **Data consistency (status & audit log)**: Task status and audit log are written in the same service function (`updateTaskStatus`), synchronously, before a single `writeDb()` call. This prevents conditions where status changes but the log fails to record, or vice versa.
+### Frontend
+
+* Built with plain React components.
+* No external state-management library is used.
+* State is managed using `useState`.
+* After every create, update, or delete operation, the frontend refetches data from the API to keep the UI synchronized with the server.
+* The backend serves as the single source of truth.
+
+### Backend
+
+The backend follows a three-layer architecture:
+
+* **Routes (`routes/tasks.ts`)**
+
+  * Handles HTTP requests and responses.
+  * Maps service errors to appropriate HTTP status codes.
+
+* **Service (`services/taskService.ts`)**
+
+  * Contains all business logic.
+  * Validates status transitions.
+  * Handles idempotent updates.
+  * Creates audit log entries.
+
+* **Repository (`repositories/storage.ts`)**
+
+  * The only module responsible for reading and writing `db.json`.
+  * Makes future migration to a real database straightforward.
+
+### Data Consistency
+
+Task status updates and audit log creation are performed within the same service function (`updateTaskStatus`) before a single `writeDb()` operation is executed. This prevents situations where a task status changes without recording its audit log, or vice versa.
 
 ---
 
-## 3. Assumptions Made
+# 3. Assumptions
 
-1. **Status order is linear and cannot skip or go backward**: `to_do → pending → in_progress → done`. The requirement states "only follows the order", so `to_do → done` directly, or `done → pending`, is considered invalid and rejected by the backend with HTTP 409.
-2. **Task creation always starts with status `to_do`** — users cannot create tasks with a different initial status.
-3. **Task creation is also recorded as the first audit log entry** (with `fromStatus: null`), so the task's history is truly complete from birth to completion/deletion. The actor for this log is set as `"system"` since the requirement doesn't ask for actor input during task creation (only during status updates).
-4. **Actor is selected from a dropdown, not free text input**, per the requirement, with 4 example users hardcoded in `constants.ts` (backend) and served via `GET /api/actors` so the frontend doesn't need to hardcode them separately.
-5. **Delete is a hard delete for the task**, but **audit logs belonging to the deleted task are preserved** in storage (not deleted along with it), because the requirement explicitly states audit logs must not be deleted under any circumstances. Implication: there may be audit logs referencing a `taskId` whose task no longer exists — this is considered correct behavior (history stays intact), not a bug.
-6. **Audit logs are displayed ascending (oldest to newest)**, following chronological order, so they read like a story from beginning to end.
-7. **Idempotent updates are treated as "success", not errors.** Sending the same status as the current status returns HTTP 200 with `auditLog: null`, without any error — not a 4xx.
+1. Status transitions are strictly linear:
 
----
+```
+to_do → pending → in_progress → done
+```
 
-## 4. Trade-offs Made
+Skipping or reverting statuses (e.g. `to_do → done` or `done → pending`) is considered invalid and returns HTTP **409 Conflict**.
 
-| Decision | Reason | Known trade-off |
-|---|---|---|
-| JSON file storage instead of a real database | Per requirement ("persistence is flexible") and avoids overengineering for this small scope | Not atomic for concurrent writes; race conditions possible with many simultaneous requests (see §5.2) |
-| Status transition validation only on backend; frontend only provides "next status" button (no free dropdown) | Backend remains the single source of validation truth (per requirement: "validation must be done on backend") | Frontend doesn't explain *why* a transition is rejected beyond the API error message — UX could be improved with tooltip explanations |
-| No state-management library (Redux/Zustand) on frontend | Small app, `useState` + refetch is sufficient | Full refetch after every mutation is slightly more network-heavy than optimistic local state updates |
-| Status & audit log written in one service function, not two separate DB transactions | Simple for single-process Node.js; "practically atomic" for this scope | Not truly atomic in theory if the system scales to multi-instance/multi-process |
-| `types.ts` manually duplicated in frontend & backend, not a shared package/monorepo | Monorepo setup (workspaces) considered overengineering for 2 small folders | Risk of drift if one side is changed but the other is forgotten — mitigated by being noted here so reviewers know it's a conscious choice |
-| Task title cannot be edited after creation (only status can be changed) | Requirement only asks for "create, update status, delete, list" — editing other fields is out of scope | Less flexible for typo corrections |
+2. Every new task always starts with the `to_do` status.
 
----
+3. Task creation also generates the first audit log entry (`fromStatus: null`) to preserve the complete history.
 
-## 5. If Given More Time, What Would Be Improved
+4. The actor is selected from a predefined dropdown instead of free text input. The available actors are hardcoded on the backend and exposed through `GET /api/actors`.
 
-1. **Concurrency safety on storage** — Replace read-modify-write on JSON file with simple file-locking (e.g., `proper-lockfile` library), or directly migrate to SQLite with real transactions.
-2. **Optimistic UI updates on frontend** — So status buttons feel instant, then rollback if API rejects, instead of waiting for full refetch.
-3. **Unit tests** for `isValidTransition()` and `updateTaskStatus()` (especially edge cases for idempotency and invalid transitions), using Jest/Vitest.
-4. **More refined loading & error states** in UI (skeleton loaders, toast notifications instead of plain red text).
-5. **Filter/search tasks by status** on frontend, for convenience when the number of tasks grows.
-6. **Stricter actor & status format validation** with a schema validator (Zod) on backend, instead of manual if-checks, for more consistent and type-safe request-to-response handling.
+5. Task deletion performs a hard delete, while audit logs remain permanently stored as required. Therefore, some audit logs may reference task IDs that no longer exist.
+
+6. Audit logs are displayed in chronological order (oldest to newest).
+
+7. Idempotent updates are treated as successful operations. Updating a task with its current status returns HTTP **200 OK** with:
+
+```json
+{
+  "auditLog": null
+}
+```
 
 ---
 
-## 6. Reflective Questions
+# 4. Design Trade-offs
 
-### 6.1 How to ensure audit logs cannot be modified?
-
-Audit logs cannot be changed or deleted because **by design the API does not provide endpoints for it** — there is no `PUT /audit-logs/:id` or `DELETE /audit-logs/:id` route at all. At the service/storage level, the only operation on `auditLogs` is `push()` (append); there is never an operation that finds a log by id then modifies/deletes it — including when a task is deleted (`deleteTask` only filters the `tasks` array, the `auditLogs` array is not touched).
-
-If this system later uses a real database, this protection layer would be further strengthened at the database level: the application user/role for the `audit_logs` table would only be granted `INSERT` and `SELECT` privileges, without `UPDATE` or `DELETE` — so protection doesn't depend solely on "well-behaved application code" but is also guaranteed at the infrastructure level.
-
-### 6.2 Which part of this solution is most risky if used by many concurrent users?
-
-**The storage layer (JSON file with read-modify-write pattern)** is the riskiest point. When two requests arrive almost simultaneously (e.g., two users changing status of two different tasks at nearly the same time), both could read the same `db.json` contents before either writes their changes — so the slower write would overwrite the faster one, and one change could be "lost" (lost update). This is the classic risk of file-based storage without locking or transactions, and the main reason this choice is only suitable for small/internal scale — not high traffic.
-
-### 6.3 If this task grows into a large system, which part would be refactored first and why?
-
-**The storage layer**, in order of priority:
-
-1. Migrate from JSON file to a relational database (PostgreSQL/MySQL) with real **transactions**, so writing task status + audit log is truly atomic at the database level (no longer "coincidentally atomic" because Node.js happens to be single-process).
-2. Consider a **lightweight event-sourced** approach: make the `audit_logs` table the source of truth, and the `status` column in the `tasks` table purely a denormalized cache that is refreshed within the same transaction. This makes the task status always reconstructable from its log history, strengthening the consistency guarantee required by the requirement.
-3. After storage is secure, then consider other refactors like adding indexing for per-task audit log queries (if data is large), and separating the service layer into separate domain modules if features increase.
-
-Storage is chosen as the first priority because it is the **foundation of data consistency** — if this layer isn't solid, new issues on top (UI, additional features) will only amplify the impact of data inconsistency that has existed from the start.
-
-### 6.4 AI Usage
-
-Parts assisted by AI (described transparently):
-
-- **AI-assisted**: Drafting initial boilerplate code (Express routes structure, basic TypeScript types, React component scaffolding), and preparing PRD/documentation.
-- **Not taken verbatim, validated by**:
-  - Running all endpoints manually via curl/Postman to ensure status codes and response bodies match documentation, including idempotent update and invalid transition scenarios.
-  - Reading through `isValidTransition` and `updateTaskStatus` logic line by line to ensure the order "validate → check idempotency → write log → write status → save" truly matches requirements, especially that no log is created when status doesn't change.
-  - Manually checking `db.json` contents after deleting a task to verify the claim "audit logs are not deleted along with the task" actually happens in the data, not just assumed from code.
+| Decision                                     | Reason                                                  | Known Trade-off                                |
+| -------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------- |
+| JSON file storage instead of a database      | Matches project requirements and avoids overengineering | Not atomic under concurrent writes             |
+| Status validation only on the backend        | Backend remains the single source of truth              | Frontend relies on API error messages          |
+| No Redux/Zustand                             | `useState` is sufficient for this project size          | Full data refetch after every update           |
+| Status update and audit log handled together | Simpler implementation                                  | Not fully atomic in multi-instance deployments |
+| Separate frontend/backend type definitions   | Avoids monorepo complexity                              | Types may drift over time                      |
+| Task title cannot be edited                  | Outside project scope                                   | Less flexibility                               |
 
 ---
 
-## 7. API Reference
+# 5. Future Improvements
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/tasks` | List all tasks |
-| GET | `/api/tasks/:id` | Single task detail |
-| POST | `/api/tasks` | Create new task (`{ title, description? }`) |
-| PUT | `/api/tasks/:id/status` | Update status (`{ status, actor }`), idempotent |
-| DELETE | `/api/tasks/:id` | Delete task (audit logs are preserved) |
-| GET | `/api/tasks/:id/audit-logs` | Status change history, chronologically ordered |
-| GET | `/api/actors` | List predefined actors for dropdown |
-#   m i n i - t a s k - m e n a g e r  
- #   m i n i - t a s k - m e n a g e r  
- 
+If more time were available, the following improvements would be implemented:
+
+1. Replace JSON storage with SQLite or PostgreSQL and use proper database transactions.
+
+2. Implement optimistic UI updates to reduce unnecessary refetches.
+
+3. Add unit tests for:
+
+* `isValidTransition()`
+* `updateTaskStatus()`
+
+including edge cases.
+
+4. Improve loading and error states with skeleton loaders and toast notifications.
+
+5. Add task filtering and searching by status.
+
+6. Replace manual validation with a schema validator such as **Zod** for stronger type safety and cleaner request validation.
+
+---
+
+# 6. Reflection
+
+## 6.1 How do you ensure audit logs cannot be modified?
+
+The API intentionally exposes no endpoints for updating or deleting audit logs. The only supported operation is appending new entries. Even when a task is deleted, its audit history remains untouched.
+
+If migrated to a relational database, this guarantee could be further strengthened by granting the application only **INSERT** and **SELECT** permissions on the `audit_logs` table.
+
+---
+
+## 6.2 Which part is the most risky under heavy usage?
+
+The storage layer.
+
+Because it uses a read-modify-write pattern on a JSON file, concurrent requests may overwrite each other's changes, leading to lost updates. This limitation is acceptable for a small internal project but would not scale well in production.
+
+---
+
+## 6.3 What would you refactor first if this became a larger system?
+
+The storage layer would be the first priority.
+
+The first step would be migrating from JSON file storage to a relational database such as PostgreSQL or MySQL with transactional support. This would guarantee atomic writes for both task updates and audit log creation.
+
+Afterward, I would consider an event-sourcing approach where audit logs become the source of truth while the task status acts as a denormalized cache.
+
+Once storage reliability is ensured, I would optimize indexing, query performance, and modularize the service layer as the application grows.
+
+---
+
+## 6.4 AI Usage
+
+AI was used transparently for:
+
+* Initial Express route scaffolding
+* Basic TypeScript type generation
+* React component boilerplate
+* Documentation drafting
+
+The generated code was **not accepted blindly**. It was manually validated by:
+
+* Testing every API endpoint with `curl`
+* Verifying HTTP status codes and responses
+* Reviewing the business logic line by line
+* Inspecting `db.json` after operations
+* Running production builds for both frontend and backend
+
+---
+
+# 7. API Reference
+
+| Method | Endpoint                    | Description                                   |
+| ------ | --------------------------- | --------------------------------------------- |
+| GET    | `/api/tasks`                | Retrieve all tasks                            |
+| GET    | `/api/tasks/:id`            | Retrieve a single task                        |
+| POST   | `/api/tasks`                | Create a new task (`{ title, description? }`) |
+| PUT    | `/api/tasks/:id/status`     | Update task status (`{ status, actor }`)      |
+| DELETE | `/api/tasks/:id`            | Delete a task (audit logs are preserved)      |
+| GET    | `/api/tasks/:id/audit-logs` | Retrieve task audit history                   |
+| GET    | `/api/actors`               | Retrieve predefined actors                    |
+
+---
+
+# 8. Project Structure
+
+```
+mini-task-manager/
+├── backend/
+│   ├── src/
+│   │   ├── app.ts
+│   │   ├── server.ts
+│   │   ├── config/constants.ts
+│   │   ├── controllers/taskController.ts
+│   │   ├── services/taskService.ts
+│   │   ├── repositories/storage.ts
+│   │   ├── routes/tasks.ts
+│   │   └── types/types.ts
+│   ├── .gitignore
+│   └── package.json
+│
+└── frontend/
+    ├── src/
+    │   ├── App.tsx
+    │   ├── components/
+    │   │   ├── CreateTaskForm.tsx
+    │   │   ├── TaskItem.tsx
+    │   │   └── AuditLogModal.tsx
+    │   └── services/
+    │       ├── api.ts
+    │       └── types.ts
+    ├── .gitignore
+    └── package.json
+```
+
+The repository intentionally excludes `db.json`, `node_modules`, and `dist` (see each folder's `.gitignore`). The `db.json` file is automatically recreated when the backend starts for the first time.
